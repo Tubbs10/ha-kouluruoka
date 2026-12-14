@@ -37,8 +37,8 @@ async def async_fetch_menu(
 ) -> dict | None:
     """Load menu JSON, falling back to inlined HTML after the 2026 site change.
 
-    ``page`` is the week page path ("" = this week, "2/" = next week). Next
-    week's page is optional: it returns None when the page does not exist.
+    ``page`` is the week page path ("" = this week, "2/" = next week).
+    Next week's page is optional: returns None when the page does not exist.
     """
     timeout = aiohttp.ClientTimeout(total=30)
     json_url = f"{MENU_JSON_BASE}/{slug}/{page}page-data.json"
@@ -104,10 +104,14 @@ class KouluruokaCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed("HTTP-istunto ei ole valmis")
         try:
             menu = await async_fetch_menu(self._session, self.slug)
-        except UpdateFailed:
+        except UpdateFailed as err:
+            _LOGGER.warning("Kouluruoka fetch failed for %s: %s", self.slug, err)
             raise
         except Exception as err:
+            _LOGGER.warning("Kouluruoka unexpected error for %s: %s", self.slug, err)
             raise UpdateFailed(str(err)) from err
+        if menu is None:
+            raise UpdateFailed(f"Menu data missing for {self.slug}")
         menu = merge_menu_days(menu, await async_fetch_next_week(self._session, self.slug))
 
         snapshot, history = await self.hass.async_add_executor_job(

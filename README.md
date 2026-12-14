@@ -6,7 +6,7 @@ Oletuskoulu on **Haagan yläkoulu (Vanha Viertotie)**, mutta mikä tahansa koulu
 
 ## Versio
 
-**1.2.2** — Lounaan ja kasvislounaan tunnistus ei enää vaadi tarkkaa `Lounas` / `Kasvislounas` -merkkijonoa. Tunnistetaan myös `Lounas A/B`, `Lounas 1/2`, `Lounas I/II`, `Lounasvaihtoehto`, `Lounas toinen aste`, ruotsinkielinen `Lunch` / `Vegetarisk lunch`, sekä `Kasvis`, `Kasvisvaihtoehto` ja pisteellä päättyvä `Kasvislounas.`. Tarkka `Lounas` voittaa variantin, jos molemmat ovat olemassa. Sivuvaihtoehdot (`Lounassalaatti`, `Lounaspatonki`, `Keittolounas`) ohitetaan.
+**1.2.6** — Ensi viikon ruokalista haetaan `/menu/<slug>/2/`-sivulta (korjaa viikonlopun "huominen = Ei tietoa"). Rovaniemi-tyyliset listat: kasvisvaihtoehto tunnistetaan K-merkinnästä, jos erillistä Kasvis-tyyppiä ei ole. 1.2.5:n ravinto- ja kalenterikorjaukset säilyvät.
 
 
 ## Ominaisuudet
@@ -84,7 +84,7 @@ Sääntöpohjainen tarkistus, ei lääketieteellinen arvio.
 - **huomio**: siirapit, proteiinivalmiste, makeutusaineet, korkea sokeri
 - **epailyttava**: aromit, emulgaattorit, muunnettu tärkkelys, E466/E471 yms.
 
-Ravintoarvot kouluruoka.fi:ssä ovat **per 100 g**. Integraatio skaalaa ne VRN-koululaisannoksilla.
+Ravintoarvot kouluruoka.fi:ssä ovat **per 100 g**. Integraatio summaa komponenttikohtaiset arvot.
 
 ## Vanha YAML-paketti
 
