@@ -75,20 +75,22 @@ def _meal_role(mtype: str) -> tuple[str, int] | None:
     raw = (mtype or "").strip()
     if not raw:
         return None
-    low = raw.lower().rstrip(".")
+    low = raw.lower().rstrip(".").lstrip("*").strip()   # '*Lounas' = Lounas
     if _LOUNAS_SKIP.match(low):
         return None
 
     if low == "kasvislounas" or low.startswith("kasvislounas "):
         return ("kasvis", 0 if low == "kasvislounas" else 1)
-    if low in ("kasvis", "kasvisvaihtoehto", "vegetarisk lunch"):
+    if low in ("kasvis", "kasvisvaihtoehto", "vegetarisk lunch", "lounas kasvisruoka"):
         return ("kasvis", 2)
-    if low in ("vegaaninen lounas", "vegaani lounas"):
+    if low in ("vegaaninen lounas", "vegaani lounas", "kasviskeitto"):
         return ("kasvis", 3)
+    if low == "koululounas 2":   # second school lunch is the veg option where no veg type exists
+        return ("kasvis", 4)
 
     if low == "lounas":
         return ("lounas", 0)
-    if low == "lunch":
+    if low in ("lunch", "kotiruokalounas", "koululounas 1"):
         return ("lounas", 1)
     if low.startswith("lounas ") or low.startswith("lounasvaihtoehto"):
         return ("lounas", 1)
@@ -605,6 +607,17 @@ def parse_menu_date(raw: str, today: date) -> date | None:
     return parsed
 
 
+def day_date(raw_day: dict, today: date) -> date | None:
+    """Date of a menu day: the ISO field ``date`` when present, else the label (``ma 14.12.``)."""
+    iso = (raw_day.get("date") or "").strip()
+    if iso:
+        try:
+            return date.fromisoformat(iso[:10])
+        except ValueError:
+            pass
+    return parse_menu_date(raw_day.get("Date") or "", today)
+
+
 def rebuild_code_stats(days: dict) -> dict:
     codes: dict = {}
     for iso, day in days.items():
@@ -661,7 +674,7 @@ def merge_history(menu: dict, catalog: dict, today: date, hist: dict | None = No
         or []
     )
     for raw_day in menu_days:
-        parsed = parse_menu_date(raw_day.get("Date") or "", today)
+        parsed = day_date(raw_day, today)
         if not parsed:
             continue
         raw_l, raw_k = pick_side_meals(raw_day.get("Meals") or [])
@@ -723,7 +736,7 @@ def meals_for_date(menu: dict, target: date) -> dict:
     kasvis = None
     for day in days:
         # Compare parsed dates: a substring match would let 1.12. hit 11.12.
-        if parse_menu_date(day.get("Date") or "", target) != target:
+        if day_date(day, target) != target:
             continue
         raw_l, raw_k = pick_side_meals(day.get("Meals") or [])
         lounas = meal_block(raw_l) if raw_l else None
@@ -784,7 +797,7 @@ def menu_meta(menu: dict) -> dict:
 def calendar_days(menu: dict, today: date) -> list[dict]:
     out = []
     for raw_day in menu_meta(menu).get("days") or []:
-        parsed = parse_menu_date(raw_day.get("Date") or "", today)
+        parsed = day_date(raw_day, today)
         if not parsed:
             continue
         raw_l, raw_k = pick_side_meals(raw_day.get("Meals") or [])
