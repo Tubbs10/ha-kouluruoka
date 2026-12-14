@@ -30,6 +30,36 @@ def extract_inlined_page_data(html: str) -> dict:
         raise ValueError("pageData-rakenne ei täsmää")
     return data
 
+
+def merge_menu_days(menu: dict, extra: dict | None) -> dict:
+    """Append days from another week's page-data that the main menu lacks.
+
+    kouluruoka.fi shows only the current week on the main page; next week is
+    on page /2/. Days already in ``menu`` win, so the current week is unchanged.
+    """
+    extra_days = (
+        (extra or {}).get("result", {})
+        .get("pageContext", {})
+        .get("menu", {})
+        .get("Days")
+        or []
+    )
+    if not extra_days:
+        return menu
+    raw = menu.get("result", {}).get("pageContext", {}).get("menu")
+    if not isinstance(raw, dict):
+        return menu
+    days = list(raw.get("Days") or [])
+    seen = {(d.get("Date") or "").strip() for d in days}
+    for day in extra_days:
+        label = (day.get("Date") or "").strip()
+        if label and label not in seen:
+            days.append(day)
+            seen.add(label)
+    raw["Days"] = days
+    return menu
+
+
 _LOUNAS_SKIP = re.compile(
     r"^(lounassalaatti|lounaspatonki|keittolounas)\b",
     re.IGNORECASE,
@@ -45,28 +75,44 @@ def _meal_role(mtype: str) -> tuple[str, int] | None:
     raw = (mtype or "").strip()
     if not raw:
         return None
-    low = raw.lower().rstrip(".")
+    low = raw.lower().rstrip(".").lstrip("*").strip()   # '*Lounas' = Lounas
     if _LOUNAS_SKIP.match(low):
         return None
 
     if low == "kasvislounas" or low.startswith("kasvislounas "):
         return ("kasvis", 0 if low == "kasvislounas" else 1)
-    if low in ("kasvis", "kasvisvaihtoehto", "vegetarisk lunch"):
+    if low in ("kasvis", "kasvisvaihtoehto", "vegetarisk lunch", "lounas kasvisruoka"):
         return ("kasvis", 2)
-    if low in ("vegaaninen lounas", "vegaani lounas"):
+    if low in ("vegaaninen lounas", "vegaani lounas", "kasviskeitto"):
         return ("kasvis", 3)
+    if low == "koululounas 2":   # second school lunch is the veg option where no veg type exists
+        return ("kasvis", 4)
 
     if low == "lounas":
         return ("lounas", 0)
-    if low == "lunch":
+    if low in ("lunch", "kotiruokalounas", "koululounas 1"):
         return ("lounas", 1)
     if low.startswith("lounas ") or low.startswith("lounasvaihtoehto"):
         return ("lounas", 1)
     return None
 
 
+_DIET_RE = re.compile(r"\(([^)]*)\)")
+
+
+def _is_vegetarian(meal: dict) -> bool:
+    """Main dish (first diet marker group in Name) is marked K = kasvis."""
+    match = _DIET_RE.search(meal.get("Name") or "")
+    return bool(match) and "K" in {t.strip() for t in match.group(1).split(",")}
+
+
 def pick_side_meals(meals: list) -> tuple[dict | None, dict | None]:
-    """Pick the best lunch and veg meal from a day's Meals list."""
+    """Pick the best lunch and veg meal from a day's Meals list.
+
+    Some menus (e.g. Rovaniemi) have no Kasvislounas type: the vegetarian option is
+    another lunch variant such as 'Lounas 1'. It is used as veg when its main dish
+    is marked K.
+    """
     best_l = None
     best_l_pri = 99
     best_k = None
@@ -80,6 +126,12 @@ def pick_side_meals(meals: list) -> tuple[dict | None, dict | None]:
             best_l, best_l_pri = meal, pri
         elif kind == "kasvis" and pri < best_k_pri:
             best_k, best_k_pri = meal, pri
+    if best_k is None:
+        for meal in meals or []:
+            role = _meal_role(meal.get("MealType") or "")
+            if meal is not best_l and role and role[0] == "lounas" and _is_vegetarian(meal):
+                best_k = meal
+                break
     return best_l, best_k
 
 
@@ -327,6 +379,22 @@ def yhteenveto(tot: dict) -> str:
     )
 
 
+def first_dish(name: str) -> str:
+    """First dish of a meal Name: text before the first comma outside parentheses.
+
+    Some menus put diet markers inside the name, e.g. 'Kalakeitto (L, G), Ruisleipä'.
+    """
+    depth = 0
+    for i, ch in enumerate(name or ""):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            return name[:i].strip()
+    return (name or "").strip()
+
+
 def meal_nutrition(meal: dict | None) -> dict | None:
     if not meal:
         return None
@@ -334,7 +402,7 @@ def meal_nutrition(meal: dict | None) -> dict | None:
     total = sum_annos(components)
     name = (meal.get("Name") or "").strip()
     short = (components[0].get("name") if components else "") or (
-        name.split(",")[0].strip() if name else ""
+        first_dish(name) if name else ""
     )
     return {
         "name": short,
@@ -362,7 +430,7 @@ def meal_nutrition(meal: dict | None) -> dict | None:
 
 def meal_block(meal: dict) -> dict:
     name = (meal.get("Name") or "").strip()
-    short = name.split(",")[0].strip() if name else ""
+    short = first_dish(name) if name else ""
     ingredients = []
     labels = []
     for n in meal.get("Nutritions") or []:
@@ -539,6 +607,17 @@ def parse_menu_date(raw: str, today: date) -> date | None:
     return parsed
 
 
+def day_date(raw_day: dict, today: date) -> date | None:
+    """Date of a menu day: the ISO field ``date`` when present, else the label (``ma 14.12.``)."""
+    iso = (raw_day.get("date") or "").strip()
+    if iso:
+        try:
+            return date.fromisoformat(iso[:10])
+        except ValueError:
+            pass
+    return parse_menu_date(raw_day.get("Date") or "", today)
+
+
 def rebuild_code_stats(days: dict) -> dict:
     codes: dict = {}
     for iso, day in days.items():
@@ -595,7 +674,7 @@ def merge_history(menu: dict, catalog: dict, today: date, hist: dict | None = No
         or []
     )
     for raw_day in menu_days:
-        parsed = parse_menu_date(raw_day.get("Date") or "", today)
+        parsed = day_date(raw_day, today)
         if not parsed:
             continue
         raw_l, raw_k = pick_side_meals(raw_day.get("Meals") or [])
@@ -653,11 +732,11 @@ def meals_for_date(menu: dict, target: date) -> dict:
         .get("Days")
         or []
     )
-    stamp = f"{target.day}.{target.month}."
     lounas = None
     kasvis = None
     for day in days:
-        if stamp not in (day.get("Date") or ""):
+        # Compare parsed dates: a substring match would let 1.12. hit 11.12.
+        if day_date(day, target) != target:
             continue
         raw_l, raw_k = pick_side_meals(day.get("Meals") or [])
         lounas = meal_block(raw_l) if raw_l else None
@@ -718,7 +797,7 @@ def menu_meta(menu: dict) -> dict:
 def calendar_days(menu: dict, today: date) -> list[dict]:
     out = []
     for raw_day in menu_meta(menu).get("days") or []:
-        parsed = parse_menu_date(raw_day.get("Date") or "", today)
+        parsed = day_date(raw_day, today)
         if not parsed:
             continue
         raw_l, raw_k = pick_side_meals(raw_day.get("Meals") or [])
